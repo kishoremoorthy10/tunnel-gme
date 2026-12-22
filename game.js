@@ -21,6 +21,7 @@
     brakeRate: 480,
     coastRate: 140,
     isBraking: false,
+    slipTimer: 0,
     timeLimit: 60,
     timeRemaining: 60,
     tutorialTargetDistance: 300,
@@ -168,6 +169,14 @@
       const overlapY = Math.abs(car.y - obs.y) < carHalfH + obsHalfH;
 
       if (overlapX && overlapY) {
+        if (obs.type === "oil") {
+          if (!obs.triggered) {
+            obs.triggered = true;
+            state.slipTimer = 1.1;
+            state.car.vy += (Math.random() < 0.5 ? -1 : 1) * 180;
+          }
+          continue;
+        }
         state.highScore = Math.max(state.highScore, state.score);
         state.gameOverReason = "CRASHED!";
         state.screen = "GAMEOVER";
@@ -205,6 +214,23 @@
         });
 
         state.nextObstacleWorldX += 380 + Math.random() * 140;
+      } else if (obs.type === "oil") {
+        // Glossy oil slick hazard
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, hw, hh, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(168, 85, 247, 0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (obs.type === "spark") {
+        // Pulsing electric hazard
+        const pulse = 0.6 + 0.4 * Math.sin(state.elapsed * 16);
+        ctx.fillStyle = `rgba(56, 189, 248, ${pulse})`;
+        ctx.fillRect(-hw + 4, -hh, obs.width - 8, obs.height);
+        ctx.strokeStyle = "#e0f2fe";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-hw + 2, -hh, obs.width - 4, obs.height);
       } else {
         spawnArcadePattern();
       }
@@ -243,7 +269,9 @@
    */
   function spawnArcadePattern() {
     const baseWX = state.nextObstacleWorldX;
-    const pattern = Math.floor(Math.random() * 4);
+    const progress = Math.min(1, state.distance / state.arcadeTargetDistance);
+    const freqScale = 1 - 0.35 * progress;
+    const pattern = Math.floor(Math.random() * 6);
 
     if (pattern === 0) {
       // Pattern 1: Slalom / Zig-zag cones
@@ -265,7 +293,7 @@
           passed: false,
         });
       }
-      state.nextObstacleWorldX += count * spacing + 220;
+      state.nextObstacleWorldX += (count * spacing + 220) * freqScale;
     } else if (pattern === 1) {
       // Pattern 2: Narrow Gate (two barriers with a shifted gap)
       const bounds = getTunnelBounds(baseWX - state.scrollOffset);
@@ -293,7 +321,7 @@
         vy: 0,
         passed: false,
       });
-      state.nextObstacleWorldX += 320 + Math.random() * 140;
+      state.nextObstacleWorldX += (320 + Math.random() * 140) * freqScale;
     } else if (pattern === 2) {
       // Pattern 3: Moving Sweeper + stationary block
       const bounds = getTunnelBounds(baseWX - state.scrollOffset);
@@ -318,8 +346,8 @@
         vy: 0,
         passed: false,
       });
-      state.nextObstacleWorldX += 420 + Math.random() * 120;
-    } else {
+      state.nextObstacleWorldX += (420 + Math.random() * 120) * freqScale;
+    } else if (pattern === 3) {
       // Pattern 4: Staggered diagonal blocks
       const dir = Math.random() < 0.5 ? 1 : -1;
       for (let i = 0; i < 3; i++) {
@@ -337,7 +365,63 @@
           passed: false,
         });
       }
-      state.nextObstacleWorldX += 440 + Math.random() * 140;
+      state.nextObstacleWorldX += (440 + Math.random() * 140) * freqScale;
+    } else if (pattern === 4) {
+      // Pattern 5: Oil slick followed by a moving barrier
+      const bounds = getTunnelBounds(baseWX - state.scrollOffset);
+      state.obstacles.push({
+        worldX: baseWX,
+        y: bounds.center + (Math.random() - 0.5) * bounds.halfHeight * 0.6,
+        width: 44,
+        height: 24,
+        type: "oil",
+        vx: 0,
+        vy: 0,
+        passed: false,
+        triggered: false,
+      });
+      state.obstacles.push({
+        worldX: baseWX + 180,
+        y: bounds.center,
+        width: 26,
+        height: 52,
+        type: "barrier",
+        vx: 0,
+        vy: (Math.random() < 0.5 ? 1 : -1) * 75,
+        passed: false,
+      });
+      state.nextObstacleWorldX += (430 + Math.random() * 130) * freqScale;
+    } else {
+      // Pattern 6: Unpredictable mixed gauntlet (cones, blocks, oil, sparks)
+      const count = 3 + Math.floor(Math.random() * 2);
+      let cursorWX = baseWX;
+      const types = ["cone", "block", "oil", "spark"];
+      for (let i = 0; i < count; i++) {
+        const t = types[Math.floor(Math.random() * types.length)];
+        const bounds = getTunnelBounds(cursorWX - state.scrollOffset);
+        const y = bounds.center + (Math.random() - 0.5) * bounds.halfHeight * 0.9;
+        const dims = t === "oil"
+          ? { w: 44, h: 24 }
+          : t === "spark"
+            ? { w: 18, h: 54 }
+            : t === "block"
+              ? { w: 30, h: 30 }
+              : { w: 20, h: 22 };
+
+        state.obstacles.push({
+          worldX: cursorWX,
+          y,
+          width: dims.w,
+          height: dims.h,
+          type: t,
+          vx: t === "block" && Math.random() < 0.4 ? -30 : 0,
+          vy: t === "spark" ? (Math.random() < 0.5 ? 1 : -1) * 55 : 0,
+          passed: false,
+          triggered: false,
+        });
+        cursorWX += 110 + Math.random() * 70;
+      }
+      state.nextObstacleWorldX = cursorWX + (220 + Math.random() * 120) * freqScale;
     }
   }
 
@@ -353,16 +437,22 @@
     const braking = keys["ArrowLeft"] || keys["KeyA"];
     state.isBraking = Boolean(braking);
 
+    const progress = state.level === "TUTORIAL"
+      ? 0
+      : Math.min(1, state.distance / state.arcadeTargetDistance);
+    const effectiveCruise = state.cruiseSpeed + progress * 140;
+    const effectiveMax = state.maxSpeed + progress * 140;
+
     if (accelerating && !braking) {
       // Gradual acceleration curve: stronger pickup at lower speeds, tapering near maxSpeed
-      const speedRatio = (state.scrollSpeed - state.minSpeed) / (state.maxSpeed - state.minSpeed);
+      const speedRatio = (state.scrollSpeed - state.minSpeed) / (effectiveMax - state.minSpeed);
       const effectiveAccel = state.accelRate * (1.2 - 0.55 * speedRatio);
-      state.scrollSpeed = Math.min(state.maxSpeed, state.scrollSpeed + effectiveAccel * dt);
+      state.scrollSpeed = Math.min(effectiveMax, state.scrollSpeed + effectiveAccel * dt);
     } else if (braking && !accelerating) {
       state.scrollSpeed = Math.max(state.minSpeed, state.scrollSpeed - state.brakeRate * dt);
     } else {
-      // Gradual coasting toward cruising speed
-      const diff = state.cruiseSpeed - state.scrollSpeed;
+      // Gradual coasting toward progressive cruising speed
+      const diff = effectiveCruise - state.scrollSpeed;
       state.scrollSpeed += diff * Math.min(1, dt * 1.4);
     }
 
@@ -382,6 +472,11 @@
     } else {
       car.vy -= car.vy * Math.min(1, car.steerDamping * dt);
       if (Math.abs(car.vy) < 1) car.vy = 0;
+    }
+
+    if (state.slipTimer > 0) {
+      state.slipTimer = Math.max(0, state.slipTimer - dt);
+      car.vy += Math.sin(state.elapsed * 22) * 380 * dt;
     }
 
     car.y += car.vy * dt;
@@ -745,13 +840,15 @@
     ctx.textAlign = "center";
     ctx.fillText(`${state.timeRemaining.toFixed(1)}s`, state.width / 2, 41);
 
-    const statusLabel = state.level === "TUTORIAL"
-      ? "STATUS: TUTORIAL"
-      : state.isBraking
-        ? "STATUS: BRAKING"
-        : state.scrollSpeed > state.cruiseSpeed + 40
-          ? "STATUS: BOOSTING"
-          : "STATUS: RACING";
+    const statusLabel = state.slipTimer > 0
+      ? "STATUS: SLIPPING!"
+      : state.level === "TUTORIAL"
+        ? "STATUS: TUTORIAL"
+        : state.isBraking
+          ? "STATUS: BRAKING"
+          : state.scrollSpeed > state.cruiseSpeed + 40
+            ? "STATUS: BOOSTING"
+            : "STATUS: RACING";
     ctx.fillStyle = state.isBraking ? "#ff7b72" : "#58a6ff";
     ctx.font = "600 12px system-ui, -apple-system, sans-serif";
     ctx.fillText(statusLabel, state.width / 2, 68);
@@ -882,6 +979,23 @@
         ctx.stroke();
         ctx.fillStyle = "#ef4444";
         ctx.fillRect(-hw + 5, -3, obs.width - 10, 6);
+      } else if (obs.type === "oil") {
+        // Glossy oil slick hazard
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, hw, hh, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(168, 85, 247, 0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (obs.type === "spark") {
+        // Pulsing electric hazard
+        const pulse = 0.6 + 0.4 * Math.sin(state.elapsed * 16);
+        ctx.fillStyle = `rgba(56, 189, 248, ${pulse})`;
+        ctx.fillRect(-hw + 4, -hh, obs.width - 8, obs.height);
+        ctx.strokeStyle = "#e0f2fe";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-hw + 2, -hh, obs.width - 4, obs.height);
       } else {
         // Traffic cone
         ctx.fillStyle = "#1f2937";
@@ -955,10 +1069,10 @@
     );
 
     const promptText = state.gameOverReason === "TUTORIAL COMPLETE!"
-      ? "Press SPACE or Click to Start Racing Challenge"
-      : "Press SPACE or Click to Restart";
+      ? "SPACE / Click: Start Racing Challenge  •  R: Replay Tutorial  •  ESC: Menu"
+      : "SPACE / Click: Restart Level  •  ESC: Menu";
     ctx.fillStyle = "#58a6ff";
-    ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+    ctx.font = "500 17px system-ui, -apple-system, sans-serif";
     ctx.fillText(promptText, cx, cy + 74);
   }
 
@@ -979,10 +1093,11 @@
     requestAnimationFrame(gameLoop);
   }
 
-  function startGame(level = "ARCADE") {
-    if (state.screen === "TITLE" || state.screen === "GAMEOVER") {
+  function startGame(level = "ARCADE", forceRestart = false) {
+    if (forceRestart || state.screen === "TITLE" || state.screen === "GAMEOVER") {
       state.level = level;
       state.scrollSpeed = state.cruiseSpeed;
+      state.slipTimer = 0;
       state.timeRemaining = state.timeLimit;
       state.distance = 0;
       state.avoidedCount = 0;
@@ -1014,6 +1129,12 @@
     } else if (e.code === "KeyT" && state.screen === "TITLE") {
       e.preventDefault();
       startGame("TUTORIAL");
+    } else if (e.code === "KeyR" && (state.screen === "PLAYING" || state.screen === "GAMEOVER")) {
+      e.preventDefault();
+      startGame(state.level, true);
+    } else if (e.code === "Escape" && state.screen !== "TITLE") {
+      e.preventDefault();
+      state.screen = "TITLE";
     }
   });
   window.addEventListener("keyup", (e) => {
